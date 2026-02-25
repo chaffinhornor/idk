@@ -1,0 +1,148 @@
+import streamlit as st
+import yfinance as yf
+import pandas as pd
+import numpy as np
+import datetime
+
+st.set_page_config(page_title="Buffett Stock Analyzer", layout="wide")
+
+st.title("🏆 Buffett Long-Term Stock Analyzer")
+
+st.markdown("""
+This tool evaluates companies using principles inspired by Warren Buffett:
+
+- Strong profitability (ROE)
+- Low debt
+- Consistent earnings growth
+- Strong free cash flow
+- Buying at a discount (Margin of Safety)
+
+Enter a stock ticker below.
+""")
+
+# -------------------
+# User Input
+# -------------------
+
+ticker_input = st.text_input("🔎 Enter Stock Ticker (Example: AAPL, MSFT, KO)")
+
+# -------------------
+# DCF Calculator
+# -------------------
+
+DISCOUNT_RATE = 0.10
+TERMINAL_GROWTH = 0.03
+
+def dcf(fcf, growth, shares):
+    values = []
+    for year in range(1, 6):
+        future = fcf * ((1 + growth) ** year)
+        discounted = future / ((1 + DISCOUNT_RATE) ** year)
+        values.append(discounted)
+
+    terminal = (values[-1] * (1 + TERMINAL_GROWTH)) / (DISCOUNT_RATE - TERMINAL_GROWTH)
+    total = sum(values) + terminal
+    return total / shares
+
+# -------------------
+# Run Analysis
+# -------------------
+
+if ticker_input:
+
+    try:
+        stock = yf.Ticker(ticker_input)
+        info = stock.info
+
+        roe = info.get("returnOnEquity")
+        debt = info.get("debtToEquity")
+        fcf = info.get("freeCashflow")
+        shares = info.get("sharesOutstanding")
+        price = info.get("currentPrice")
+        market_cap = info.get("marketCap")
+        profit_margin = info.get("profitMargins")
+
+        if not all([roe, debt, fcf, shares, price, market_cap]):
+            st.error("Not enough financial data available.")
+        else:
+
+            # Earnings growth
+            earnings = stock.earnings
+            if len(earnings) >= 4:
+                growth = (earnings["Earnings"].iloc[-1] /
+                          earnings["Earnings"].iloc[0]) ** (1/4) - 1
+            else:
+                growth = 0.05
+
+            intrinsic = dcf(fcf, growth, shares)
+            margin = (intrinsic - price) / intrinsic
+            fcf_yield = fcf / market_cap
+
+            # -------------------
+            # PRICE CHART
+            # -------------------
+
+            st.subheader("📈 5-Year Price Chart")
+
+            end = datetime.datetime.today()
+            start = end - datetime.timedelta(days=5*365)
+
+            hist = stock.history(start=start, end=end)
+
+            st.line_chart(hist["Close"])
+
+            # -------------------
+            # METRICS
+            # -------------------
+
+            st.subheader("📊 Key Metrics")
+
+            col1, col2, col3 = st.columns(3)
+
+            col1.metric("Current Price", f"${round(price,2)}")
+            col1.metric("Return on Equity", f"{round(roe*100,1)}%")
+
+            col2.metric("Intrinsic Value", f"${round(intrinsic,2)}")
+            col2.metric("Profit Margin", f"{round(profit_margin*100,1)}%")
+
+            col3.metric("Margin of Safety", f"{round(margin*100,1)}%")
+            col3.metric("Debt to Equity", round(debt,2))
+
+            # -------------------
+            # EXPLANATION SECTION
+            # -------------------
+
+            st.subheader("🧠 What This Means")
+
+            if margin > 0.20:
+                valuation_text = "The stock appears undervalued based on projected cash flows."
+            elif margin > 0:
+                valuation_text = "The stock may be fairly valued."
+            else:
+                valuation_text = "The stock may be overvalued based on conservative projections."
+
+            quality_score = sum([
+                roe > 0.15,
+                debt < 0.6,
+                fcf_yield > 0.04,
+                margin > 0.20
+            ])
+
+            if quality_score >= 3:
+                quality_text = "This business meets many Buffett-style quality criteria."
+            else:
+                quality_text = "This business may not meet strict Buffett-style standards."
+
+            st.markdown(f"""
+**Valuation Insight:**  
+{valuation_text}
+
+**Business Quality:**  
+{quality_text}
+
+**Important:**  
+This tool provides estimates. Always read financial statements and understand the business before investing.
+""")
+
+    except Exception as e:
+        st.error("Error retrieving data. Check ticker symbol.")
